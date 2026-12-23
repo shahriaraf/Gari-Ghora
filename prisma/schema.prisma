@@ -1,0 +1,82 @@
+generator client {
+  provider   = "prisma-client-js"
+  engineType = "client"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  DRIVER
+  PASSENGER
+}
+
+enum CarType {
+  SEDAN
+  SUV
+  MICROBUS
+}
+
+enum TripStatus {
+  OPEN
+  BOOKED
+}
+
+enum OfferStatus {
+  PENDING
+  COUNTERED
+  ACCEPTED
+  REJECTED
+  CLOSED
+}
+
+model User {
+  id        String   @id @default(uuid()) @db.Uuid
+  phone     String   @unique
+  name      String
+  role      Role
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  trips     Trip[]
+  offers    Offer[]
+
+  @@map("users")
+}
+
+model Trip {
+  id          String     @id @default(uuid()) @db.Uuid
+  driverId    String     @map("driver_id") @db.Uuid
+  fromCity    String     @map("from_city")
+  toCity      String     @map("to_city")
+  departureAt DateTime   @map("departure_at") @db.Timestamptz(3)
+  carType     CarType    @map("car_type")
+  askingFare  Int        @map("asking_fare")
+  status      TripStatus @default(OPEN)
+  createdAt   DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  driver      User       @relation(fields: [driverId], references: [id])
+  offers      Offer[]
+
+  @@index([fromCity, toCity, departureAt])
+  @@index([driverId])
+  @@map("trips")
+}
+
+model Offer {
+  id            String      @id @default(uuid()) @db.Uuid
+  tripId        String      @map("trip_id") @db.Uuid
+  passengerId   String      @map("passenger_id") @db.Uuid
+  amount        Int
+  counterAmount Int?        @map("counter_amount")
+  agreedFare    Int?        @map("agreed_fare")
+  status        OfferStatus @default(PENDING)
+  createdAt     DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
+  trip          Trip        @relation(fields: [tripId], references: [id])
+  passenger     User        @relation(fields: [passengerId], references: [id])
+
+  // Partial unique indexes for this table are defined in the SQL migration.
+  @@index([tripId])
+  @@index([passengerId])
+  @@map("offers")
+}

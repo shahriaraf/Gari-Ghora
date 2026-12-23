@@ -1,0 +1,153 @@
+import { Injectable } from '@nestjs/common';
+import { Offer, Prisma, Trip, User } from '@prisma/client';
+import { Errors } from '../common/errors';
+import { hasDeparted, offerView, tripView } from '../common/views';
+import { PrismaService } from '../prisma/prisma.service';
+
+type Tx = Prisma.TransactionClient;
+
+@Injectable()
+export class OffersService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  create(passenger: User, tripId: string, amount: number) {
+    return this.withTripLock(tripId, async (tx, trip) => {
+      this.assertBookable(trip);
+      if (amount > trip.askingFare) {
+        throw Errors.invalidAmount(`Offer cannot be higher than the asking fare of ${trip.askingFare}`);
+      }
+      const open = await tx.offer.findFirst({
+        where: { tripId, passengerId: passenger.id, status: { in: ['PENDING', 'COUNTERED'] } },
+      });
+      if (open) throw Errors.openOfferExists();
+
+      const offer = await tx.offer.create({
+        data: { tripId, passengerId: passenger.id, amount },
+      });
+      return offerView(offer, trip.departureAt);
+    });
+  }
+
+  async listForPassenger(passenger: User) {
+    const offers = await this.prisma.offer.findMany({
+      where: { passengerId: passenger.id },
+      include: { trip: { include: { driver: true } } },
+      orderBy: { updatedAt: 'desc' },
+    });
+    return offers.map((offer) => ({
+      ...offerView(offer, offer.trip.departureAt),
+      trip: tripView(offer.trip),
+    }));
+  }
+
+  accept(driver: User, offerId: string) {
+    return this.changeOffer(offerId, this.ownedByDriver(driver), async (tx, trip, offer) => {
+      if (offer.status !== 'PENDING') throw Errors.invalidOfferState();
+      return this.book(tx, trip, offer, offer.amount);
+    });
+  }
+
+  reject(driver: User, offerId: string) {
+    return this.changeOffer(offerId, this.ownedByDriver(driver), (tx, _trip, offer) => {
+      if (offer.status !== 'PENDING') throw Errors.invalidOfferState();
+      return tx.offer.update({ where: { id: offer.id }, data: { status: 'REJECTED' } });
+    });
+  }
+
+  /** Allowed only from PENDING, which limits each offer to one counter. */
+  counter(driver: User, offerId: string, amount: number) {
+    return this.changeOffer(offerId, this.ownedByDriver(driver), (tx, trip, offer) => {
+      if (offer.status !== 'PENDING') throw Errors.invalidOfferState();
+      if (amount <= offer.amount || amount > trip.askingFare) {
+        throw Errors.invalidAmount(
+          `Counter must be above ${offer.amount} and not above ${trip.askingFare}`,
+        );
+      }
+      return tx.offer.update({
+        where: { id: offer.id },
+        data: { status: 'COUNTERED', counterAmount: amount },
+      });
+    });
+  }
+
+  acceptCounter(passenger: User, offerId: string) {
+    return this.changeOffer(offerId, this.ownedByPassenger(passenger), async (tx, trip, offer) => {
+      if (offer.status !== 'COUNTERED' || offer.counterAmount === null) {
+        throw Errors.invalidOfferState();
+      }
+      return this.book(tx, trip, offer, offer.counterAmount);
+    });
+  }
+
+  rejectCounter(passenger: User, offerId: string) {
+    return this.changeOffer(offerId, this.ownedByPassenger(passenger), (tx, _trip, offer) => {
+      if (offer.status !== 'COUNTERED') throw Errors.invalidOfferState();
+      return tx.offer.update({ where: { id: offer.id }, data: { status: 'REJECTED' } });
+    });
+  }
+
+  private ownedByDriver(driver: User) {
+    return (trip: Trip, _offer: Offer) => trip.driverId === driver.id;
+  }
+
+  private ownedByPassenger(passenger: User) {
+    return (_trip: Trip, offer: Offer) => offer.passengerId === passenger.id;
+  }
+
+  /** Books the whole car and closes every other open offer. Runs inside the trip lock. */
+  private async book(tx: Tx, trip: Trip, offer: Offer, agreedFare: number) {
+    const accepted = await tx.offer.update({
+      where: { id: offer.id },
+      data: { status: 'ACCEPTED', agreedFare },
+    });
+    await tx.trip.update({ where: { id: trip.id }, data: { status: 'BOOKED' } });
+    await tx.offer.updateMany({
+      where: { tripId: trip.id, id: { not: offer.id }, status: { in: ['PENDING', 'COUNTERED'] } },
+      data: { status: 'CLOSED' },
+    });
+    return accepted;
+  }
+
+  private assertBookable(trip: Trip) {
+    if (trip.status === 'BOOKED') throw Errors.alreadyBooked();
+    if (hasDeparted(trip.departureAt)) throw Errors.departed();
+  }
+
+  private async changeOffer(
+    offerId: string,
+    isOwner: (trip: Trip, offer: Offer) => boolean,
+    change: (tx: Tx, trip: Trip, offer: Offer) => Promise<Offer>,
+  ) {
+    // tripId never changes, so it is safe to read before taking the lock.
+    const found = await this.prisma.offer.findUnique({
+      where: { id: offerId },
+      select: { tripId: true },
+    });
+    if (!found) throw Errors.notFound('Offer');
+
+    return this.withTripLock(found.tripId, async (tx, trip) => {
+      // Read again under the lock: the status may have just changed.
+      const offer = await tx.offer.findUniqueOrThrow({ where: { id: offerId } });
+      // 404 rather than 403, so strangers cannot learn that the offer exists.
+      if (!isOwner(trip, offer)) throw Errors.notFound('Offer');
+      this.assertBookable(trip);
+      return offerView(await change(tx, trip, offer), trip.departureAt);
+    });
+  }
+
+  /**
+   * Every offer write goes through here. SELECT ... FOR UPDATE on the trip row
+   * makes writes on one trip run one at a time, so a trip cannot be booked twice.
+   */
+  private withTripLock<T>(tripId: string, work: (tx: Tx, trip: Trip) => Promise<T>) {
+    return this.prisma.$transaction(
+      async (tx) => {
+        await tx.$queryRaw`SELECT id FROM trips WHERE id = ${tripId}::uuid FOR UPDATE`;
+        const trip = await tx.trip.findUnique({ where: { id: tripId } });
+        if (!trip) throw Errors.notFound('Trip');
+        return work(tx, trip);
+      },
+      { maxWait: 10_000, timeout: 10_000 },
+    );
+  }
+}

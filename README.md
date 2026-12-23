@@ -1,0 +1,109 @@
+# Gari Ghora: Return Car API
+
+NestJS, PostgreSQL and Prisma backend for selling empty return trips with fare negotiation.
+
+## Setup
+
+With Docker (migrates and seeds on start):
+
+```bash
+cp .env.example .env
+docker compose up --build
+```
+
+Without Docker (Node 20+ and PostgreSQL 14+):
+
+```bash
+cp .env.example .env      # set DATABASE_URL and JWT_SECRET
+npm install
+npm run db:migrate
+npm run db:seed
+npm run start:dev         # http://localhost:3000/health
+```
+
+## Tests
+
+```bash
+docker compose up -d db   # or use a local PostgreSQL
+npm test
+```
+
+Tests run against `TEST_DATABASE_URL` and **delete all data in it**. The database is created by the migration step if it is missing. `docker compose` needs `.env` to exist, so copy it first.
+
+## Test accounts
+
+The OTP is always `123456`. No SMS is sent. These are placeholder numbers: do not call or message them.
+
+| Phone | Role |
+| --- | --- |
+| 01700000001 | Driver |
+| 01700000002 | Driver |
+| 01800000001 | Passenger |
+| 01800000002 | Passenger |
+| 01800000003 | Passenger |
+
+Seeded trips are dated relative to the day you seed.
+
+## API
+
+Every route except `/health` and `/auth/*` needs `Authorization: Bearer <token>`.
+
+| Method and path | Role | Body or query |
+| --- | --- | --- |
+| GET /health | Public | |
+| POST /auth/request-otp | Public | `{ phone }` |
+| POST /auth/verify-otp | Public | `{ phone, code }` returns `{ token, user }` |
+| GET /me | Any | |
+| GET /locations | Any | |
+| POST /trips | Driver | `{ from, to, departureAt, carType, askingFare }` |
+| GET /driver/trips | Driver | |
+| GET /driver/trips/:id/offers | Trip owner | |
+| GET /trips | Passenger | `?from=&to=&date=YYYY-MM-DD` |
+| GET /trips/:id | Passenger | returns the trip and `myOffer` |
+| POST /trips/:id/offers | Passenger | `{ amount }` |
+| GET /me/offers | Passenger | |
+| POST /offers/:id/accept | Trip owner | |
+| POST /offers/:id/reject | Trip owner | |
+| POST /offers/:id/counter | Trip owner | `{ amount }` |
+| POST /offers/:id/counter/accept | Offer's passenger | |
+| POST /offers/:id/counter/reject | Offer's passenger | |
+
+- `departureAt` is ISO 8601 with a time zone, such as `2027-01-05T09:00:00+06:00`.
+- `carType` is `SEDAN`, `SUV` or `MICROBUS`.
+- Offer status: `PENDING`, `COUNTERED`, `ACCEPTED`, `REJECTED`, `CLOSED`, `EXPIRED`.
+- Trip status: `OPEN`, `BOOKED`, `DEPARTED`.
+
+Errors look like `{ "statusCode": 409, "code": "TRIP_ALREADY_BOOKED", "message": "This trip is already booked" }`.
+
+| Status | Codes |
+| --- | --- |
+| 400 | VALIDATION_ERROR, INVALID_AMOUNT, BAD_REQUEST |
+| 401 | UNAUTHORIZED |
+| 403 | FORBIDDEN (wrong role) |
+| 404 | NOT_FOUND (also used for other people's trips and offers) |
+| 409 | TRIP_ALREADY_BOOKED, TRIP_DEPARTED, OPEN_OFFER_EXISTS, INVALID_OFFER_STATE |
+
+## Database design
+
+- `users`: phone (unique), name, role
+- `trips`: driver, route, departure time, car type, asking fare, status
+- `offers`: trip, passenger, amount, counter amount, agreed fare, status
+
+The booking is the accepted offer on a trip. Money is whole BDT. Times are stored as `timestamptz`; search dates are Bangladesh calendar days.
+
+## How double booking is prevented
+
+1. Every offer write runs in a transaction that first locks the trip row (`SELECT ... FOR UPDATE`), so writes on one trip run one at a time.
+2. State is checked after the lock is held.
+3. Partial unique indexes allow one accepted offer per trip and one open offer per passenger per trip.
+
+## Decisions and assumptions
+
+- Only seeded users can sign in; registration was not requested.
+- An offer cannot exceed the asking fare. A counter must be above the offer and at most the asking fare.
+- A passenger may offer again after a rejection.
+- `EXPIRED` and `DEPARTED` are computed when read, so there is no scheduled job.
+
+## AI use
+
+An AI assistant (Claude) helped with the system design and generated the backend code, tests and documentation.
