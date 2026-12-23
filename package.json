@@ -6,13 +6,13 @@
     "node": ">=20"
   },
   "scripts": {
-    "build": "nest build",
+    "build": "prisma generate && nest build",
+  "postinstall": "prisma generate",
     "start": "node dist/main.js",
     "start:dev": "nest start --watch",
     "db:migrate": "prisma migrate deploy",
     "db:seed": "ts-node prisma/seed.ts",
     "test": "jest --runInBand",
-    "postinstall": "prisma generate"
   },
   "jest": {
     "rootDir": ".",
