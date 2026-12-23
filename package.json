@@ -7,12 +7,12 @@
   },
   "scripts": {
     "build": "prisma generate && nest build",
-  "postinstall": "prisma generate",
+    "postinstall": "prisma generate",
     "start": "node dist/main.js",
     "start:dev": "nest start --watch",
     "db:migrate": "prisma migrate deploy",
     "db:seed": "ts-node prisma/seed.ts",
-    "test": "jest --runInBand",
+    "test": "jest --runInBand"
   },
   "jest": {
     "rootDir": ".",
