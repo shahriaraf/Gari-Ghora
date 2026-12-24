@@ -206,7 +206,7 @@ describe('Booking rules', () => {
       { to: 'Sylhet' },
       { from: 'Nowhere' },
       { departureAt: '2020-01-01T10:00:00Z' },
-      { departureAt: '2027-01-01T10:00:00' },
+      { departureAt: new Date(Date.now() + 86_400_000).toISOString().slice(0, 19) },
       { askingFare: -5 },
       { askingFare: '5000' },
       { extra: true },

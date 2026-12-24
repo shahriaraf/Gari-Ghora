@@ -5,6 +5,8 @@ COPY package.json package-lock.json ./
 COPY prisma ./prisma
 RUN npm ci
 COPY . .
-RUN npm run build
+RUN npm run build && chown -R node:node /app
+ENV NODE_ENV=production
+USER node
 EXPOSE 3000
-CMD ["sh", "-c", "npm run db:migrate && npm run db:seed && npm start"]
+CMD ["sh", "-c", "npm run db:migrate && if [ \"$SEED_DATA\" = \"true\" ]; then npm run db:seed; fi && exec npm start"]

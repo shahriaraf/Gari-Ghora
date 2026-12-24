@@ -7,7 +7,7 @@ NestJS, PostgreSQL and Prisma backend for selling empty return trips with fare n
 With Docker (migrates and seeds on start):
 
 ```bash
-cp .env.example .env
+cp .env.example .env      # set JWT_SECRET (openssl rand -hex 32)
 docker compose up --build
 ```
 
@@ -54,6 +54,7 @@ Every route except `/health` and `/auth/*` needs `Authorization: Bearer <token>`
 | POST /auth/request-otp | Public | `{ phone }` |
 | POST /auth/verify-otp | Public | `{ phone, code }` returns `{ token, user }` |
 | GET /me | Any | |
+| POST /auth/logout | Any | ends all sessions of the user |
 | GET /locations | Any | |
 | POST /trips | Driver | `{ from, to, departureAt, carType, askingFare }` |
 | GET /driver/trips | Driver | |
@@ -73,6 +74,10 @@ Every route except `/health` and `/auth/*` needs `Authorization: Bearer <token>`
 - Offer status: `PENDING`, `COUNTERED`, `ACCEPTED`, `REJECTED`, `CLOSED`, `EXPIRED`.
 - Trip status: `OPEN`, `BOOKED`, `DEPARTED`.
 
+- List routes accept `?limit=` (default 50, max 100) and `?offset=`.
+- A trip can be posted up to 90 days ahead.
+- A passenger can send 3 offers on one trip.
+
 Errors look like `{ "statusCode": 409, "code": "TRIP_ALREADY_BOOKED", "message": "This trip is already booked" }`.
 
 | Status | Codes |
@@ -81,7 +86,17 @@ Errors look like `{ "statusCode": 409, "code": "TRIP_ALREADY_BOOKED", "message":
 | 401 | UNAUTHORIZED |
 | 403 | FORBIDDEN (wrong role) |
 | 404 | NOT_FOUND (also used for other people's trips and offers) |
-| 409 | TRIP_ALREADY_BOOKED, TRIP_DEPARTED, OPEN_OFFER_EXISTS, INVALID_OFFER_STATE |
+| 409 | TRIP_ALREADY_BOOKED, TRIP_DEPARTED, OPEN_OFFER_EXISTS, INVALID_OFFER_STATE, OFFER_LIMIT_REACHED |
+| 429 | TOO_MANY_REQUESTS |
+
+## Security
+
+- The app does not start without a strong `JWT_SECRET` and a 6 digit `OTP_CODE`.
+- Sign-in allows 5 tries a minute per IP and phone, and 30 per IP. The counts are stored in PostgreSQL.
+- Tokens last 24 hours. Logout cancels them.
+- CORS is off unless `CORS_ORIGINS` is set. Behind a proxy, set `TRUST_PROXY` (1 is assumed on Vercel).
+- Test accounts are seeded in Docker only when `SEED_DATA=true`.
+- The fixed test code is for evaluation only. Real users need a random, short-lived, single-use OTP.
 
 ## Database design
 

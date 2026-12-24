@@ -9,6 +9,5 @@
 
 - Share name and phone with both sides once a trip is booked.
 - Push notifications instead of polling.
-- Rate limiting on sign-in, and real OTP with expiry and attempt limits.
-- Pagination for trip and offer lists.
-- Restrict CORS and add structured request logging.
+- Real OTP: random, short-lived and single-use.
+- Refresh tokens, and logout for one device only.

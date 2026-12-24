@@ -37,6 +37,7 @@ model User {
   phone     String   @unique
   name      String
   role      Role
+  tokenVersion Int   @default(0) @map("token_version")
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   trips     Trip[]
   offers    Offer[]
@@ -79,4 +80,13 @@ model Offer {
   @@index([tripId])
   @@index([passengerId])
   @@map("offers")
+}
+
+model LoginAttempt {
+  key       String   @id
+  count     Int
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(3)
+
+  @@index([expiresAt])
+  @@map("login_attempts")
 }

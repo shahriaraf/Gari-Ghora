@@ -1,6 +1,7 @@
 import { CarType } from '@prisma/client';
 import { IsEnum, IsIn, IsInt, IsISO8601, Matches, Max, Min } from 'class-validator';
 import { CITIES } from '../common/cities';
+import { PageDto } from '../common/page.dto';
 
 export class CreateTripDto {
   @IsIn(CITIES, { message: 'from must be a city from GET /locations' })
@@ -23,7 +24,7 @@ export class CreateTripDto {
   askingFare: number;
 }
 
-export class SearchTripsDto {
+export class SearchTripsDto extends PageDto {
   @IsIn(CITIES, { message: 'from must be a city from GET /locations' })
   from: string;
 

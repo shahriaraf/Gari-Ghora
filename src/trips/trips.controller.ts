@@ -2,6 +2,7 @@ import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
 import { User } from '@prisma/client';
 import { CITIES } from '../common/cities';
 import { CurrentUser, Roles, UuidPipe } from '../common/decorators';
+import { PageDto } from '../common/page.dto';
 import { CreateTripDto, SearchTripsDto } from './trips.dto';
 import { TripsService } from './trips.service';
 
@@ -22,14 +23,18 @@ export class TripsController {
 
   @Roles('DRIVER')
   @Get('driver/trips')
-  mine(@CurrentUser() user: User) {
-    return this.trips.listForDriver(user);
+  mine(@CurrentUser() user: User, @Query() page: PageDto) {
+    return this.trips.listForDriver(user, page);
   }
 
   @Roles('DRIVER')
   @Get('driver/trips/:id/offers')
-  offers(@CurrentUser() user: User, @Param('id', UuidPipe) id: string) {
-    return this.trips.offersForDriver(user, id);
+  offers(
+    @CurrentUser() user: User,
+    @Param('id', UuidPipe) id: string,
+    @Query() page: PageDto,
+  ) {
+    return this.trips.offersForDriver(user, id, page);
   }
 
   @Roles('PASSENGER')

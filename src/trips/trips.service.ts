@@ -1,11 +1,13 @@
 import { Injectable } from '@nestjs/common';
 import { User } from '@prisma/client';
 import { Errors } from '../common/errors';
+import { PageDto } from '../common/page.dto';
 import { offerView, tripView } from '../common/views';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateTripDto, SearchTripsDto } from './trips.dto';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+const MAX_DAYS_AHEAD = 90;
 
 @Injectable()
 export class TripsService {
@@ -17,6 +19,9 @@ export class TripsService {
     // Also catches values that pass the format check but are not parseable.
     if (!(departureAt.getTime() > Date.now())) {
       throw Errors.validation('departureAt must be in the future');
+    }
+    if (departureAt.getTime() > Date.now() + MAX_DAYS_AHEAD * DAY_MS) {
+      throw Errors.validation(`departureAt cannot be more than ${MAX_DAYS_AHEAD} days ahead`);
     }
     const trip = await this.prisma.trip.create({
       data: {
@@ -32,11 +37,13 @@ export class TripsService {
     return tripView(trip);
   }
 
-  async listForDriver(driver: User) {
+  async listForDriver(driver: User, { limit, offset }: PageDto) {
     const trips = await this.prisma.trip.findMany({
       where: { driverId: driver.id },
       include: { driver: true, offers: true },
-      orderBy: { departureAt: 'desc' },
+      orderBy: [{ departureAt: 'desc' }, { id: 'asc' }],
+      take: limit,
+      skip: offset,
     });
     return trips.map((trip) => {
       const view = tripView(trip);
@@ -51,12 +58,15 @@ export class TripsService {
     });
   }
 
-  async offersForDriver(driver: User, tripId: string) {
+  async offersForDriver(driver: User, tripId: string, { limit, offset }: PageDto) {
     const trip = await this.prisma.trip.findUnique({
       where: { id: tripId },
       include: {
         driver: true,
-        offers: { include: { passenger: true }, orderBy: { createdAt: 'desc' } },
+        offers: { include: { passenger: true }, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+          take: limit,
+          skip: offset,
+        },
       },
     });
     if (!trip || trip.driverId !== driver.id) throw Errors.notFound('Trip');
@@ -70,7 +80,7 @@ export class TripsService {
   }
 
   /** The date is a calendar day in Bangladesh (UTC+6, no daylight saving). */
-  async search({ from, to, date }: SearchTripsDto) {
+  async search({ from, to, date, limit, offset }: SearchTripsDto) {
     const dayStart = new Date(`${date}T00:00:00+06:00`);
     const dayEnd = new Date(dayStart.getTime() + DAY_MS);
     const now = new Date();
@@ -82,7 +92,9 @@ export class TripsService {
         departureAt: { gte: dayStart, lt: dayEnd, gt: now },
       },
       include: { driver: true },
-      orderBy: { departureAt: 'asc' },
+      orderBy: [{ departureAt: 'asc' }, { id: 'asc' }],
+      take: limit,
+      skip: offset,
     });
     return trips.map(tripView);
   }

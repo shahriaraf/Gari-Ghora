@@ -23,6 +23,10 @@ export const Errors = {
     new AppError(HttpStatus.CONFLICT, 'TRIP_DEPARTED', 'This trip has already departed'),
   openOfferExists: () =>
     new AppError(HttpStatus.CONFLICT, 'OPEN_OFFER_EXISTS', 'You already have an open offer on this trip'),
+  offerLimit: () =>
+    new AppError(HttpStatus.CONFLICT, 'OFFER_LIMIT_REACHED', 'You cannot send more offers on this trip'),
+  tooManyRequests: () =>
+    new AppError(HttpStatus.TOO_MANY_REQUESTS, 'TOO_MANY_REQUESTS', 'Too many tries. Wait one minute'),
   invalidOfferState: () =>
     new AppError(HttpStatus.CONFLICT, 'INVALID_OFFER_STATE', 'This offer can no longer be changed this way'),
 };

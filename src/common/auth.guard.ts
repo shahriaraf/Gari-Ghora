@@ -22,14 +22,15 @@ export class AuthGuard implements CanActivate {
     const [type, token] = (request.headers.authorization ?? '').split(' ');
     if (type !== 'Bearer' || !token) throw Errors.unauthorized();
 
-    let userId: string;
+    let payload: { sub: string; ver: number };
     try {
-      userId = (await this.jwt.verifyAsync<{ sub: string }>(token)).sub;
+      payload = await this.jwt.verifyAsync<{ sub: string; ver: number }>(token);
     } catch {
       throw Errors.unauthorized();
     }
-    const user = await this.prisma.user.findUnique({ where: { id: userId } });
-    if (!user) throw Errors.unauthorized();
+    const user = await this.prisma.user.findUnique({ where: { id: payload.sub } });
+    // The version changes on logout, which cancels older tokens.
+    if (!user || user.tokenVersion !== payload.ver) throw Errors.unauthorized();
     request.user = user;
 
     const roles = this.reflector.getAllAndOverride<Role[]>(ROLES, targets);

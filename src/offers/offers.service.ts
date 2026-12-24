@@ -1,10 +1,13 @@
 import { Injectable } from '@nestjs/common';
 import { Offer, Prisma, Trip, User } from '@prisma/client';
 import { Errors } from '../common/errors';
+import { PageDto } from '../common/page.dto';
 import { hasDeparted, offerView, tripView } from '../common/views';
 import { PrismaService } from '../prisma/prisma.service';
 
 type Tx = Prisma.TransactionClient;
+
+const MAX_OFFERS_PER_TRIP = 3;
 
 @Injectable()
 export class OffersService {
@@ -20,6 +23,8 @@ export class OffersService {
         where: { tripId, passengerId: passenger.id, status: { in: ['PENDING', 'COUNTERED'] } },
       });
       if (open) throw Errors.openOfferExists();
+      const sent = await tx.offer.count({ where: { tripId, passengerId: passenger.id } });
+      if (sent >= MAX_OFFERS_PER_TRIP) throw Errors.offerLimit();
 
       const offer = await tx.offer.create({
         data: { tripId, passengerId: passenger.id, amount },
@@ -28,11 +33,13 @@ export class OffersService {
     });
   }
 
-  async listForPassenger(passenger: User) {
+  async listForPassenger(passenger: User, { limit, offset }: PageDto) {
     const offers = await this.prisma.offer.findMany({
       where: { passengerId: passenger.id },
       include: { trip: { include: { driver: true } } },
-      orderBy: { updatedAt: 'desc' },
+      orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }],
+      take: limit,
+      skip: offset,
     });
     return offers.map((offer) => ({
       ...offerView(offer, offer.trip.departureAt),
@@ -44,7 +51,7 @@ export class OffersService {
     return this.changeOffer(offerId, this.ownedByDriver(driver), async (tx, trip, offer) => {
       if (offer.status !== 'PENDING') throw Errors.invalidOfferState();
       return this.book(tx, trip, offer, offer.amount);
-    });
+    }, (offer) => offer.status === 'ACCEPTED' && offer.agreedFare === offer.amount);
   }
 
   reject(driver: User, offerId: string) {
@@ -76,7 +83,7 @@ export class OffersService {
         throw Errors.invalidOfferState();
       }
       return this.book(tx, trip, offer, offer.counterAmount);
-    });
+    }, (offer) => offer.status === 'ACCEPTED' && offer.agreedFare === offer.counterAmount);
   }
 
   rejectCounter(passenger: User, offerId: string) {
@@ -117,6 +124,7 @@ export class OffersService {
     offerId: string,
     isOwner: (trip: Trip, offer: Offer) => boolean,
     change: (tx: Tx, trip: Trip, offer: Offer) => Promise<Offer>,
+    alreadyDone?: (offer: Offer) => boolean,
   ) {
     // tripId never changes, so it is safe to read before taking the lock.
     const found = await this.prisma.offer.findUnique({
@@ -130,6 +138,8 @@ export class OffersService {
       const offer = await tx.offer.findUniqueOrThrow({ where: { id: offerId } });
       // 404 rather than 403, so strangers cannot learn that the offer exists.
       if (!isOwner(trip, offer)) throw Errors.notFound('Offer');
+      // A retry after a lost response gets the same success, not an error.
+      if (alreadyDone?.(offer)) return offerView(offer, trip.departureAt);
       this.assertBookable(trip);
       return offerView(await change(tx, trip, offer), trip.departureAt);
     });

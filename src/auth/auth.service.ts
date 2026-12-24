@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { User } from '@prisma/client';
+import { loadEnv } from '../common/env';
 import { Errors } from '../common/errors';
 import { PrismaService } from '../prisma/prisma.service';
 import { VerifyOtpDto } from './auth.dto';
@@ -14,13 +15,20 @@ export class AuthService {
 
   async verifyOtp({ phone, code }: VerifyOtpDto) {
     const user = await this.prisma.user.findUnique({ where: { phone } });
-    if (!user || code !== (process.env.OTP_CODE ?? '123456')) {
+    if (!user || code !== loadEnv().otpCode) {
       throw Errors.unauthorized('Wrong phone number or code');
     }
     return {
-      token: await this.jwt.signAsync({ sub: user.id }),
+      token: await this.jwt.signAsync({ sub: user.id, ver: user.tokenVersion }),
       user: this.profile(user),
     };
+  }
+
+  async logout(user: User) {
+    await this.prisma.user.update({
+      where: { id: user.id },
+      data: { tokenVersion: { increment: 1 } },
+    });
   }
 
   profile({ id, name, phone, role }: User) {

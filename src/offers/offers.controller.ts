@@ -1,6 +1,7 @@
-import { Body, Controller, Get, HttpCode, Param, Post } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, Post, Query } from '@nestjs/common';
 import { User } from '@prisma/client';
 import { CurrentUser, Roles, UuidPipe } from '../common/decorators';
+import { PageDto } from '../common/page.dto';
 import { AmountDto } from './offers.dto';
 import { OffersService } from './offers.service';
 
@@ -16,8 +17,8 @@ export class OffersController {
 
   @Roles('PASSENGER')
   @Get('me/offers')
-  mine(@CurrentUser() user: User) {
-    return this.offers.listForPassenger(user);
+  mine(@CurrentUser() user: User, @Query() page: PageDto) {
+    return this.offers.listForPassenger(user, page);
   }
 
   @Roles('DRIVER')
