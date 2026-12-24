@@ -102,16 +102,28 @@ Errors look like `{ "statusCode": 409, "code": "TRIP_ALREADY_BOOKED", "message":
 
 ## Database design
 
-- `users`: phone (unique), name, role
-- `trips`: driver, route, departure time, car type, asking fare, status
-- `offers`: trip, passenger, amount, counter amount, agreed fare, status
-
-- `notifications`: user, offer, type, amount, read time
+| Table | Columns |
+| --- | --- |
+| users | id, phone (unique), name, role, token_version, created_at |
+| trips | id, driver_id, from_city, to_city, departure_at, car_type, asking_fare, status, created_at |
+| offers | id, trip_id, passenger_id, amount, counter_amount, agreed_fare, status, created_at, updated_at |
+| notifications | id, user_id, offer_id, type, amount, read_at, created_at |
+| login_attempts | key, count, expires_at (sign-in rate limit) |
 
 ```
-users 1--* trips 1--* offers 1--* notifications
-users 1--* offers          users 1--* notifications
+users (driver)    1--* trips
+trips             1--* offers
+users (passenger) 1--* offers
+offers            1--* notifications
+users             1--* notifications
 ```
+
+The database also enforces the main rules itself:
+
+- one accepted offer per trip
+- one open offer (pending or countered) per passenger per trip
+- fares and offers above zero, and pickup different from destination
+- a counter above the offer, and an agreed fare only on an accepted offer
 
 The booking is the accepted offer on a trip. Money is whole BDT. Times are stored as `timestamptz`; search dates are Bangladesh calendar days.
 
