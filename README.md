@@ -68,6 +68,8 @@ Every route except `/health` and `/auth/*` needs `Authorization: Bearer <token>`
 | POST /offers/:id/counter | Trip owner | `{ amount }` |
 | POST /offers/:id/counter/accept | Offer's passenger | |
 | POST /offers/:id/counter/reject | Offer's passenger | |
+| GET /notifications | Any | own notifications, newest first |
+| POST /notifications/read | Any | `{ ids }`, marks own notifications as read |
 
 - `departureAt` is ISO 8601 with a time zone, such as `2027-01-05T09:00:00+06:00`.
 - `carType` is `SEDAN`, `SUV` or `MICROBUS`.
@@ -104,7 +106,27 @@ Errors look like `{ "statusCode": 409, "code": "TRIP_ALREADY_BOOKED", "message":
 - `trips`: driver, route, departure time, car type, asking fare, status
 - `offers`: trip, passenger, amount, counter amount, agreed fare, status
 
+- `notifications`: user, offer, type, amount, read time
+
+```
+users 1--* trips 1--* offers 1--* notifications
+users 1--* offers          users 1--* notifications
+```
+
 The booking is the accepted offer on a trip. Money is whole BDT. Times are stored as `timestamptz`; search dates are Bangladesh calendar days.
+
+Notifications are written in the same transaction as the change they describe, so there are no false or duplicate ones. A retried accept adds nothing.
+
+## Deploying (Vercel + Neon)
+
+Set `DATABASE_URL`, `JWT_SECRET` and `OTP_CODE` in Vercel. Run migrations against the production database **before** deploying new code:
+
+```bash
+DATABASE_URL="<neon url>" npm run db:migrate
+DATABASE_URL="<neon url>" npm run db:seed
+```
+
+Seeded trips depart within three days. Run the seed again once they have all departed.
 
 ## How double booking is prevented
 
@@ -121,4 +143,4 @@ The booking is the accepted offer on a trip. Money is whole BDT. Times are store
 
 ## AI use
 
-An AI assistant (Claude) helped with the system design and generated the backend code, tests and documentation.
+An AI assistant (Claude) helped with the system design and code review, and generated the backend code, tests and documentation.

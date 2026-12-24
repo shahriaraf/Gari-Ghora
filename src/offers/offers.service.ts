@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { Offer, Prisma, Trip, User } from '@prisma/client';
 import { Errors } from '../common/errors';
 import { PageDto } from '../common/page.dto';
+import { notify } from '../notifications/notify';
 import { hasDeparted, offerView, tripView } from '../common/views';
 import { PrismaService } from '../prisma/prisma.service';
 
@@ -29,6 +30,7 @@ export class OffersService {
       const offer = await tx.offer.create({
         data: { tripId, passengerId: passenger.id, amount },
       });
+      await notify(tx, [{ userId: trip.driverId, offerId: offer.id, type: 'OFFER_RECEIVED', amount }]);
       return offerView(offer, trip.departureAt);
     });
   }
@@ -50,26 +52,36 @@ export class OffersService {
   accept(driver: User, offerId: string) {
     return this.changeOffer(offerId, this.ownedByDriver(driver), async (tx, trip, offer) => {
       if (offer.status !== 'PENDING') throw Errors.invalidOfferState();
-      return this.book(tx, trip, offer, offer.amount);
+      const accepted = await this.book(tx, trip, offer, offer.amount);
+      await notify(tx, [
+        { userId: offer.passengerId, offerId: offer.id, type: 'OFFER_ACCEPTED', amount: offer.amount },
+      ]);
+      return accepted;
     }, (offer) => offer.status === 'ACCEPTED' && offer.agreedFare === offer.amount);
   }
 
   reject(driver: User, offerId: string) {
-    return this.changeOffer(offerId, this.ownedByDriver(driver), (tx, _trip, offer) => {
+    return this.changeOffer(offerId, this.ownedByDriver(driver), async (tx, _trip, offer) => {
       if (offer.status !== 'PENDING') throw Errors.invalidOfferState();
+      await notify(tx, [
+        { userId: offer.passengerId, offerId: offer.id, type: 'OFFER_REJECTED', amount: offer.amount },
+      ]);
       return tx.offer.update({ where: { id: offer.id }, data: { status: 'REJECTED' } });
     });
   }
 
   /** Allowed only from PENDING, which limits each offer to one counter. */
   counter(driver: User, offerId: string, amount: number) {
-    return this.changeOffer(offerId, this.ownedByDriver(driver), (tx, trip, offer) => {
+    return this.changeOffer(offerId, this.ownedByDriver(driver), async (tx, trip, offer) => {
       if (offer.status !== 'PENDING') throw Errors.invalidOfferState();
       if (amount <= offer.amount || amount > trip.askingFare) {
         throw Errors.invalidAmount(
           `Counter must be above ${offer.amount} and not above ${trip.askingFare}`,
         );
       }
+      await notify(tx, [
+        { userId: offer.passengerId, offerId: offer.id, type: 'OFFER_COUNTERED', amount },
+      ]);
       return tx.offer.update({
         where: { id: offer.id },
         data: { status: 'COUNTERED', counterAmount: amount },
@@ -82,13 +94,22 @@ export class OffersService {
       if (offer.status !== 'COUNTERED' || offer.counterAmount === null) {
         throw Errors.invalidOfferState();
       }
-      return this.book(tx, trip, offer, offer.counterAmount);
+      const accepted = await this.book(tx, trip, offer, offer.counterAmount);
+      await notify(tx, [
+        { userId: trip.driverId, offerId: offer.id, type: 'COUNTER_ACCEPTED', amount: offer.counterAmount },
+      ]);
+      return accepted;
     }, (offer) => offer.status === 'ACCEPTED' && offer.agreedFare === offer.counterAmount);
   }
 
   rejectCounter(passenger: User, offerId: string) {
-    return this.changeOffer(offerId, this.ownedByPassenger(passenger), (tx, _trip, offer) => {
-      if (offer.status !== 'COUNTERED') throw Errors.invalidOfferState();
+    return this.changeOffer(offerId, this.ownedByPassenger(passenger), async (tx, trip, offer) => {
+      if (offer.status !== 'COUNTERED' || offer.counterAmount === null) {
+        throw Errors.invalidOfferState();
+      }
+      await notify(tx, [
+        { userId: trip.driverId, offerId: offer.id, type: 'COUNTER_REJECTED', amount: offer.counterAmount },
+      ]);
       return tx.offer.update({ where: { id: offer.id }, data: { status: 'REJECTED' } });
     });
   }
@@ -108,10 +129,18 @@ export class OffersService {
       data: { status: 'ACCEPTED', agreedFare },
     });
     await tx.trip.update({ where: { id: trip.id }, data: { status: 'BOOKED' } });
-    await tx.offer.updateMany({
+    // Read before closing, so each affected passenger can be told.
+    const others = await tx.offer.findMany({
       where: { tripId: trip.id, id: { not: offer.id }, status: { in: ['PENDING', 'COUNTERED'] } },
+    });
+    await tx.offer.updateMany({
+      where: { id: { in: others.map((o) => o.id) } },
       data: { status: 'CLOSED' },
     });
+    await notify(
+      tx,
+      others.map((o) => ({ userId: o.passengerId, offerId: o.id, type: 'OFFER_CLOSED', amount: o.amount })),
+    );
     return accepted;
   }
 

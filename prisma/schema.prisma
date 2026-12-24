@@ -41,6 +41,7 @@ model User {
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   trips     Trip[]
   offers    Offer[]
+  notifications Notification[]
 
   @@map("users")
 }
@@ -75,11 +76,38 @@ model Offer {
   updatedAt     DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
   trip          Trip        @relation(fields: [tripId], references: [id])
   passenger     User        @relation(fields: [passengerId], references: [id])
+  notifications Notification[]
 
   // Partial unique indexes for this table are defined in the SQL migration.
   @@index([tripId])
   @@index([passengerId])
   @@map("offers")
+}
+
+enum NotificationType {
+  OFFER_RECEIVED
+  OFFER_COUNTERED
+  OFFER_ACCEPTED
+  OFFER_REJECTED
+  OFFER_CLOSED
+  COUNTER_ACCEPTED
+  COUNTER_REJECTED
+}
+
+model Notification {
+  id        String           @id @default(uuid()) @db.Uuid
+  userId    String           @map("user_id") @db.Uuid
+  offerId   String           @map("offer_id") @db.Uuid
+  type      NotificationType
+  amount    Int
+  readAt    DateTime?        @map("read_at") @db.Timestamptz(3)
+  createdAt DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  offer     Offer            @relation(fields: [offerId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([offerId])
+  @@map("notifications")
 }
 
 model LoginAttempt {

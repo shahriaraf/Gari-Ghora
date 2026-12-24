@@ -5,6 +5,7 @@ import { AuthModule } from './auth/auth.module';
 import { AuthGuard } from './common/auth.guard';
 import { loadEnv } from './common/env';
 import { HealthController } from './health.controller';
+import { NotificationsModule } from './notifications/notifications.module';
 import { OffersModule } from './offers/offers.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { TripsModule } from './trips/trips.module';
@@ -26,6 +27,7 @@ import { TripsModule } from './trips/trips.module';
     AuthModule,
     TripsModule,
     OffersModule,
+    NotificationsModule,
   ],
   controllers: [HealthController],
   providers: [{ provide: APP_GUARD, useClass: AuthGuard }],

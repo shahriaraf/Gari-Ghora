@@ -227,4 +227,38 @@ describe('Booking rules', () => {
     const found = await get(p1, `/trips?from=Sylhet&to=Dhaka&date=${date}`).expect(200);
     expect(found.body.map((t: { id: string }) => t.id)).toEqual([tripId]);
   });
+
+  it('notifies the other side of each step, once, and only its owner', async () => {
+    const tripId = await createTrip();
+    const a = await offer(p1, tripId, 4000);
+    await offer(p2, tripId, 4200);
+    await post(driver, `/offers/${a}/counter`, { amount: 4500 }).expect(200);
+    await post(p1, `/offers/${a}/counter/accept`).expect(200);
+    // A retry of the same accept must not notify again.
+    await post(p1, `/offers/${a}/counter/accept`).expect(200);
+
+    const types = async (token: string) =>
+      (await get(token, '/notifications').expect(200)).body.map((n: { type: string }) => n.type).sort();
+
+    expect(await types(driver)).toEqual(['COUNTER_ACCEPTED', 'OFFER_RECEIVED', 'OFFER_RECEIVED']);
+    expect(await types(p1)).toEqual(['OFFER_COUNTERED']);
+    expect(await types(p2)).toEqual(['OFFER_CLOSED']);
+    expect(await types(otherDriver)).toEqual([]);
+
+    // Marking someone else's notification as read does nothing.
+    const [theirs] = (await get(p2, '/notifications').expect(200)).body;
+    await post(p1, '/notifications/read', { ids: [theirs.id] }).expect(204);
+    expect((await get(p2, '/notifications')).body[0].read).toBe(false);
+    await post(p2, '/notifications/read', { ids: [theirs.id] }).expect(204);
+    expect((await get(p2, '/notifications')).body[0].read).toBe(true);
+    await post(p2, '/notifications/read', { ids: ['nope'] }).expect(400);
+  });
+
+  it('sends no notification when an action is refused', async () => {
+    const tripId = await createTrip();
+    const a = await offer(p1, tripId, 4000);
+    await depart(tripId);
+    await post(driver, `/offers/${a}/accept`).expect(409);
+    expect((await get(p1, '/notifications').expect(200)).body).toEqual([]);
+  });
 });
